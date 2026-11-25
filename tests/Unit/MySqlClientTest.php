@@ -5,6 +5,7 @@ namespace IlBronza\DemoDBReplicator\Tests\Unit;
 use IlBronza\DemoDBReplicator\Tests\Fixtures\RecordingMySqlClient;
 use IlBronza\DemoDBReplicator\Tests\TestCase;
 use IlBronza\DemoDBReplicator\DemoDBReplicatorServiceProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
@@ -55,6 +56,24 @@ class MySqlClientTest extends TestCase
         $client = new RecordingMySqlClient;
         $client->chunks = [];
         $path = $this->dumpDirectory . '/dump.sql';
+
+        try {
+            $client->dump('mysql', $path);
+            $this->fail('Expected an empty dump to be rejected.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('empty', $exception->getMessage());
+        }
+
+        $this->assertFileDoesNotExist($path);
+        $this->assertFileDoesNotExist($path . '.partial');
+    }
+
+    #[RequiresPhpExtension('zlib')]
+    public function test_empty_gzip_export_does_not_publish_an_archive(): void
+    {
+        $client = new RecordingMySqlClient;
+        $client->chunks = [];
+        $path = $this->dumpDirectory . '/dump.sql.gz';
 
         try {
             $client->dump('mysql', $path);

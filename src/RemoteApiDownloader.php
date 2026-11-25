@@ -20,8 +20,9 @@ class RemoteApiDownloader
                 throw new RuntimeException('Cannot protect the downloaded dump.');
             }
 
+            $accept = extension_loaded('zlib') ? 'application/gzip, application/sql;q=0.9' : 'application/sql';
             $response = Http::withToken($profile['token'])
-                ->accept('application/sql')
+                ->accept($accept)
                 ->withHeaders(['Accept-Encoding' => 'identity'])
                 ->connectTimeout(15)
                 ->timeout(config('dbreplicator.timeout', 1800))
@@ -35,8 +36,9 @@ class RemoteApiDownloader
             }
 
             if (is_resource($output)) {
-                fflush($output);
-                fclose($output);
+                if (! fflush($output) || ! fclose($output)) {
+                    throw new RuntimeException('Cannot finish writing the downloaded dump.');
+                }
             }
             $output = null;
             clearstatcache(true, $partial);
@@ -52,12 +54,73 @@ class RemoteApiDownloader
                 throw new RuntimeException('The downloaded dump is incomplete or its checksum/metadata is invalid.');
             }
 
-            if (! rename($partial, $path)) {
+            $contentType = strtolower(trim(explode(';', $response->header('Content-Type'), 2)[0]));
+            if ($contentType === 'application/gzip') {
+                $this->unpackGzip($partial, $path, $size);
+            } elseif (! rename($partial, $path)) {
                 throw new RuntimeException('Cannot save the verified production dump.');
             }
 
             return $source;
         } finally {
+            if (is_resource($output)) {
+                fclose($output);
+            }
+            if (is_file($partial)) {
+                unlink($partial);
+            }
+        }
+    }
+
+    private function unpackGzip(string $archive, string $path, int $size): void
+    {
+        if (! extension_loaded('zlib')) {
+            throw new RuntimeException('PHP zlib is required to decompress the downloaded dump.');
+        }
+
+        $partial = $path . '.decoded.partial';
+        $output = fopen($partial, 'xb');
+        if ($output === false) {
+            throw new RuntimeException('Cannot create the decompressed dump.');
+        }
+
+        $input = null;
+        try {
+            if (! chmod($partial, 0600)) {
+                throw new RuntimeException('Cannot protect the decompressed dump.');
+            }
+
+            $input = fopen($archive, 'rb');
+            $inflater = inflate_init(ZLIB_ENCODING_GZIP);
+            if ($input === false || $inflater === false) {
+                throw new RuntimeException('Cannot open the downloaded gzip dump.');
+            }
+
+            while (($chunk = fread($input, 8192)) !== false && $chunk !== '') {
+                $sql = @inflate_add($inflater, $chunk);
+                if ($sql === false) {
+                    throw new RuntimeException('The downloaded gzip dump is invalid.');
+                }
+                if (fwrite($output, $sql) !== strlen($sql)) {
+                    throw new RuntimeException('Cannot write the decompressed dump.');
+                }
+                if (inflate_get_status($inflater) === ZLIB_STREAM_END) {
+                    break;
+                }
+            }
+
+            if (inflate_get_status($inflater) !== ZLIB_STREAM_END || inflate_get_read_len($inflater) !== $size
+                || ! ftell($output)) {
+                throw new RuntimeException('The downloaded gzip dump is incomplete, invalid or empty.');
+            }
+
+            if (! fflush($output) || ! fclose($output) || ! rename($partial, $path)) {
+                throw new RuntimeException('Cannot save the decompressed dump.');
+            }
+        } finally {
+            if (is_resource($input)) {
+                fclose($input);
+            }
             if (is_resource($output)) {
                 fclose($output);
             }

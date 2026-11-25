@@ -151,8 +151,15 @@ and reuses its `settings` section. With the Italian locale the example produces
 - Both servers need `mysqldump`; staging also needs `mysql`. SSH is not used by
   this flow. Source and destination must be MySQL/MariaDB versions with compatible
   dump SQL, including routine/event definers and required privileges.
+- When both sides support PHP zlib, staging requests `application/gzip` and
+  production writes `database.sql.gz` at gzip level 1 as it reads
+  `mysqldump` output. The API falls back to `database.sql` for older
+  clients or servers and when zlib is unavailable.
 - Production finishes the dump before returning it. Staging streams it into a
-  private file and checks the byte count and SHA-256 before any replacement.
+  private file and checks the byte count and SHA-256 of the downloaded bytes.
+  For gzip, staging then fully decompresses it into a private SQL file before
+  replacing the database. Staging temporarily holds both files on disk during
+  decompression.
   HTTP errors, redirects, truncated responses and invalid metadata stop the import.
   TLS certificate verification cannot be disabled in the profile.
 - The server hostname, port and database identity sent by production are compared

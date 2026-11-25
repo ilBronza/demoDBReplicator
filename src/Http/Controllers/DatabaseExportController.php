@@ -8,6 +8,7 @@ use IlBronza\DemoDBReplicator\Http\Middleware\AuthenticateDatabaseExport;
 use IlBronza\DemoDBReplicator\MySqlClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\AcceptHeader;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -18,7 +19,14 @@ class DatabaseExportController extends Controller
     {
         // Also protect direct controller calls, independently of route middleware.
         $source = (new AuthenticateDatabaseExport)->authorize($request, $database);
-        $path = $client->ensureDirectory() . '/api-export-' . bin2hex(random_bytes(16)) . '.sql';
+        $formats = AcceptHeader::fromString(strtolower(implode(',', $request->headers->all('Accept'))))->all();
+        $gzip = $formats['application/gzip'] ?? null;
+        $sql = $formats['application/sql'] ?? null;
+        $compressed = extension_loaded('zlib') && $gzip && $gzip->getQuality() > 0
+            && (! $sql || $gzip->getQuality() >= $sql->getQuality());
+        $filename = $compressed ? 'database.sql.gz' : 'database.sql';
+        $path = $client->ensureDirectory() . '/api-export-' . bin2hex(random_bytes(16))
+            . ($compressed ? '.sql.gz' : '.sql');
 
         try {
             $identity = $client->databaseIdentity($source['connection']);
@@ -57,13 +65,14 @@ class DatabaseExportController extends Controller
                 }
                 ignore_user_abort((bool) $previous);
             }
-        }, 'database.sql', [
-            'Content-Type' => 'application/sql',
+        }, $filename, [
+            'Content-Type' => $compressed ? 'application/gzip' : 'application/sql',
             'Content-Length' => (string) $size,
             'X-DBReplicator-Size' => (string) $size,
             'X-DBReplicator-SHA256' => $checksum,
             'X-DBReplicator-Source' => $identity,
-            'Cache-Control' => 'private, no-store, max-age=0',
+            'Cache-Control' => 'private, no-store, no-transform, max-age=0',
+            'Vary' => 'Accept',
             'X-Content-Type-Options' => 'nosniff',
             'X-Accel-Buffering' => 'no',
         ]);

@@ -121,28 +121,39 @@ class MySqlClient
                 throw new RuntimeException('Cannot protect the dump file.');
             }
 
-            $this->run($this->process($command), function (string $buffer) use ($output) {
-                $offset = 0;
-                $length = strlen($buffer);
-
-                while ($offset < $length) {
-                    $written = fwrite($output, substr($buffer, $offset));
-
-                    if ($written === false || $written === 0) {
-                        throw new RuntimeException('Cannot write the database dump.');
-                    }
-
-                    $offset += $written;
+            $deflater = null;
+            if (substr($path, -7) === '.sql.gz') {
+                if (! extension_loaded('zlib')) {
+                    throw new RuntimeException('PHP zlib is required to compress the database dump.');
                 }
+                $deflater = deflate_init(ZLIB_ENCODING_GZIP, [
+                    'level' => 1,
+                ]);
+                if ($deflater === false) {
+                    throw new RuntimeException('Cannot initialize gzip compression for the database dump.');
+                }
+            }
+
+            $hasOutput = false;
+            $this->run($this->process($command), function (string $buffer) use ($output, $deflater, &$hasOutput) {
+                $hasOutput = $hasOutput || $buffer !== '';
+                $this->writeDumpChunk($output, $deflater === null
+                    ? $buffer
+                    : deflate_add($deflater, $buffer, ZLIB_NO_FLUSH));
             });
 
-            $size = ftell($output);
-            fclose($output);
-            $output = null;
-
-            if (! $size) {
+            if (! $hasOutput) {
                 throw new RuntimeException('The database dump is empty.');
             }
+
+            if ($deflater !== null) {
+                $this->writeDumpChunk($output, deflate_add($deflater, '', ZLIB_FINISH));
+            }
+
+            if (! fflush($output) || ! fclose($output)) {
+                throw new RuntimeException('Cannot finish writing the database dump.');
+            }
+            $output = null;
 
             if (! rename($partial, $path)) {
                 throw new RuntimeException("Cannot save dump at [{$path}].");
@@ -155,6 +166,26 @@ class MySqlClient
             if (is_file($partial)) {
                 unlink($partial);
             }
+        }
+    }
+
+    private function writeDumpChunk($output, $buffer): void
+    {
+        if ($buffer === false) {
+            throw new RuntimeException('Cannot compress the database dump.');
+        }
+
+        $offset = 0;
+        $length = strlen($buffer);
+
+        while ($offset < $length) {
+            $written = fwrite($output, substr($buffer, $offset));
+
+            if ($written === false || $written === 0) {
+                throw new RuntimeException('Cannot write the database dump.');
+            }
+
+            $offset += $written;
         }
     }
 

@@ -8,11 +8,14 @@ use IlBronza\DemoDBReplicator\Http\Controllers\DatabaseImportController;
 use IlBronza\DemoDBReplicator\Http\Controllers\DBReplicatorController;
 use IlBronza\DemoDBReplicator\ImportConfiguration;
 use IlBronza\DemoDBReplicator\MySqlClient;
+use IlBronza\DemoDBReplicator\Tests\Fixtures\RecordingMySqlClient;
 use IlBronza\DemoDBReplicator\Tests\TestCase;
 use Illuminate\Http\Request;
 use Mockery;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\Process\Process;
 
 class DatabaseApiRoutesTest extends TestCase
 {
@@ -87,15 +90,57 @@ class DatabaseApiRoutesTest extends TestCase
         $client->shouldNotReceive('import');
         $this->app->instance(MySqlClient::class, $client);
 
-        $response = $this->withToken(str_repeat('a', 64))->postJson('https://localhost/dbreplicator/api/exports/main', [
-            'connection' => 'mysql_replications', 'database' => 'not_allowlisted',
-        ])->assertOk()->assertHeader('X-DBReplicator-SHA256', hash('sha256', $body))
+        $response = $this->withToken(str_repeat('a', 64))
+            ->withHeader('Accept', 'application/sql')
+            ->post('https://localhost/dbreplicator/api/exports/main', [
+                'connection' => 'mysql_replications',
+                'database' => 'not_allowlisted',
+            ])->assertOk()->assertDownload('database.sql')->assertHeader('Content-Type', 'application/sql')
+            ->assertHeader('X-DBReplicator-SHA256', hash('sha256', $body))
             ->assertHeader('X-DBReplicator-Size', (string) strlen($body))
             ->assertHeader('X-DBReplicator-Source', str_repeat('c', 64));
 
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         $this->assertSame($body, $response->streamedContent());
         $this->assertFileDoesNotExist($path);
+    }
+
+    #[RequiresPhpExtension('zlib')]
+    public function test_export_streams_a_level_one_gzip_file_when_requested(): void
+    {
+        $this->exportConfiguration();
+        $first = "CREATE TABLE example (id INT);\n";
+        $second = str_repeat("INSERT INTO example VALUES (1);\n", 1000);
+        $client = Mockery::mock(RecordingMySqlClient::class)->makePartial();
+        $client->chunks = [
+            [
+                Process::OUT,
+                $first,
+            ],
+            [
+                Process::OUT,
+                $second,
+            ],
+        ];
+        $client->shouldReceive('databaseIdentity')->once()->with('mysql')->andReturn(str_repeat('c', 64));
+        $this->app->instance(MySqlClient::class, $client);
+
+        $response = $this->withToken(str_repeat('a', 64))
+            ->withHeader('Accept', 'application/gzip, application/sql;q=0.9')
+            ->post('https://localhost/dbreplicator/api/exports/main')
+            ->assertOk()
+            ->assertDownload('database.sql.gz')
+            ->assertHeader('Content-Type', 'application/gzip')
+            ->assertHeaderMissing('Content-Encoding')
+            ->assertHeader('Vary', 'Accept')
+            ->assertHeader('X-DBReplicator-Source', str_repeat('c', 64));
+
+        $archive = $response->streamedContent();
+        $this->assertSame(gzencode($first . $second, 1), $archive);
+        $response->assertHeader('X-DBReplicator-Size', (string) strlen($archive))
+            ->assertHeader('Content-Length', (string) strlen($archive))
+            ->assertHeader('X-DBReplicator-SHA256', hash('sha256', $archive));
+        $this->assertSame([], glob($this->dumpDirectory . '/api-export-*'));
     }
 
     public function test_failed_export_does_not_return_partial_sql_and_cleans_the_dump(): void
