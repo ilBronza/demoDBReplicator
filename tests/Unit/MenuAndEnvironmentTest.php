@@ -46,7 +46,32 @@ class MenuAndEnvironmentTest extends TestCase
         }
     }
 
-    public function test_menu_is_absent_in_production_and_unknown_environments_even_with_profiles(): void
+    public function test_production_has_only_the_backup_link_even_without_import_profiles(): void
+    {
+        $this->environment('production');
+        $menu = Mockery::mock();
+        $settings = Mockery::mock();
+        $backup = Mockery::mock();
+        $menu->shouldReceive('provideButton')->twice()->with(Mockery::subset([
+            'name' => 'settings',
+        ]))->andReturn($settings);
+        $menu->shouldReceive('createButton')->twice()->with(Mockery::subset([
+            'name' => 'databaseBackup',
+            'href' => route('dbreplicator.backup.show'),
+            'target' => '_blank',
+            'roles' => [
+                'superadmin',
+            ],
+        ]))->andReturn($backup);
+        $settings->shouldReceive('addChild')->twice()->with($backup);
+        $this->app->instance('menu', $menu);
+
+        app(DemoDBReplicator::class)->manageMenuButtons();
+        $this->importProfile();
+        app(DemoDBReplicator::class)->manageMenuButtons();
+    }
+
+    public function test_menu_is_absent_in_unknown_environments_even_with_profiles(): void
     {
         $this->importProfile();
         $menu = Mockery::mock();
@@ -54,7 +79,10 @@ class MenuAndEnvironmentTest extends TestCase
         $menu->shouldNotReceive('createButton');
         $this->app->instance('menu', $menu);
 
-        foreach (['production', 'testing', 'preview'] as $environment) {
+        foreach ([
+            'testing',
+            'preview',
+        ] as $environment) {
             $this->environment($environment);
             app(DemoDBReplicator::class)->manageMenuButtons();
         }

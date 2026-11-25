@@ -18,6 +18,13 @@ package defaults when Laravel configuration is not cached. After changing
 configuration or environment variables, clear/rebuild the application's config
 cache as appropriate.
 
+## Back up the production database from Settings
+
+With `APP_ENV=production`, a superadmin can open **Settings → Database backup**
+and confirm to run `php artisan backup:run --only-db`. Spatie uses the database
+connections and backup disks configured in the host application's `config/backup.php`.
+The page displays the result when the command finishes.
+
 ## Import production from Settings (local or remote staging)
 
 The **Settings → Database import → database name** menu is reserved for

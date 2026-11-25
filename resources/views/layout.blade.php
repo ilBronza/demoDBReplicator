@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ __('dbReplicator::dbReplicator.importDatabases') }}</title>
+    <title>@yield('title', __('dbReplicator::dbReplicator.importDatabases'))</title>
     <style>
         body { font: 1rem/1.6 system-ui, sans-serif; margin: 0; color: #17263c; background: #f3f5f8; }
         main { max-width: 48rem; margin: 4rem auto; padding: 2rem; background: white; border: 1px solid #d4dce7; border-radius: .75rem; }

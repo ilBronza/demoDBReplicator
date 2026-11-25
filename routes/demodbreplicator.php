@@ -1,9 +1,26 @@
 <?php
 
 use IlBronza\DemoDBReplicator\Http\Controllers\DBReplicatorController;
+use IlBronza\DemoDBReplicator\Http\Controllers\DatabaseBackupController;
 use IlBronza\DemoDBReplicator\Http\Controllers\DatabaseImportController;
 use IlBronza\DemoDBReplicator\Http\Controllers\DatabaseExportController;
+use IlBronza\DemoDBReplicator\Http\Middleware\EnsureDatabaseBackupAllowed;
 use Illuminate\Support\Facades\Route;
+
+Route::middleware([
+    'web',
+    EnsureDatabaseBackupAllowed::class,
+    'auth',
+])->prefix('dbreplicator/backup')->group(function () {
+    Route::get('/', [
+        DatabaseBackupController::class,
+        'show',
+    ])->name('dbreplicator.backup.show');
+    Route::post('/', [
+        DatabaseBackupController::class,
+        'run',
+    ])->name('dbreplicator.backup.run');
+});
 
 Route::group(['middleware' => [
 	'web',
