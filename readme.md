@@ -25,6 +25,26 @@ and confirm to run `php artisan backup:run --only-db`. Spatie uses the database
 connections and backup disks configured in the host application's `config/backup.php`.
 The page displays the result when the command finishes.
 
+## Replicate from production to test
+
+Set `IB_REPLICATOR_PRODUCTION_REPLICATION=true` in production to enable
+**Settings → Replicate to test** for superadmins. Applications with their own
+enablement setting can map it to `dbreplicator.productionReplication`. Configure
+`dbreplicator.connections.source` and `dbreplicator.connections.destination`
+as Laravel connections on the production deployment. The destination must point
+to the test database and be reachable from production.
+
+The page displays both databases and their addresses. Confirming sends a
+CSRF-protected POST that exports the source and replaces the objects and data
+in the configured destination. The copy checks the identities of both databases
+and takes the same destination lock used by API imports. If migrations are
+enabled, set `stagingPath` to the test deployment. Its migration connection
+defaults to the destination connection name and can be set with
+`stagingConnection` when the test project uses a different name.
+
+Production replication is independent of the export API. Local and staging
+continue to use the import profiles described below.
+
 ## Import production from Settings (local or remote staging)
 
 The **Settings → Database import → database name** menu is reserved for
@@ -45,8 +65,9 @@ destination connections come exclusively from server configuration.
 ### Production setup
 
 Install/update this package **on the production Laravel project too**. Production
-needs only an explicit export allowlist and API credentials; all import profiles
-and destination settings belong to staging. The export API is disabled by default.
+needs an explicit export allowlist and API credentials to serve these imports.
+Configure the import profiles and their destinations on the receiving deployment.
+The export API is disabled by default.
 
 Generate a distinct random secret for each source database, for example:
 
@@ -81,8 +102,8 @@ refer to its own `config/database.php`:
 The endpoint is `POST /dbreplicator/api/exports/{database}`. It requires HTTPS
 and `Authorization: Bearer <secret>` matching that specific allowlisted entry.
 Tokens must have at least 32 characters. It does not accept database names,
-connection settings or shell arguments from the request body. Production only
-exports; this endpoint never imports or clears a database. Configure Laravel's
+connection settings or shell arguments from the request body. This endpoint only
+exports the selected database. Configure Laravel's
 trusted proxies correctly when TLS terminates at a reverse proxy.
 
 ### Staging setup
@@ -210,7 +231,7 @@ connections in the host application's `config/database.php`, then run:
 php artisan dbreplicator:replicate
 ```
 
-The source is exported, destination tables/views are replaced, and migrations run
+The source is exported, destination objects are replaced, and migrations run
 in `stagingPath` when `migrate` is enabled. Source and destination must differ.
 As before, this operation replaces the destination database contents.
 

@@ -4,7 +4,7 @@ namespace IlBronza\DemoDBReplicator;
 
 use IlBronza\CRUD\Providers\RouterProvider\RoutedObjectInterface;
 use IlBronza\CRUD\Traits\IlBronzaPackages\IlBronzaPackagesTrait;
-use IlBronza\DemoDBReplicator\Http\Middleware\EnsureDatabaseBackupAllowed;
+use IlBronza\DemoDBReplicator\Http\Middleware\EnsureProductionDatabaseActionAllowed;
 
 /** this class replicates a database from a source to a destination
  *  the source and destination databases are defined in the config file
@@ -28,9 +28,9 @@ class DemoDBReplicator implements RoutedObjectInterface
         if (! $menu = app('menu'))
             return;
 
-        $backupAllowed = EnsureDatabaseBackupAllowed::environmentAllowed();
+        $production = EnsureProductionDatabaseActionAllowed::environmentAllowed();
         $profiles = ImportAccess::environmentAllowed() ? app(ImportConfiguration::class)->all() : [];
-        if (! $backupAllowed && ! $profiles)
+        if (! $production && ! $profiles)
             return;
 
         $roles = [
@@ -44,7 +44,7 @@ class DemoDBReplicator implements RoutedObjectInterface
             'roles' => $roles
         ]);
 
-        if ($backupAllowed) {
+        if ($production) {
             $button->addChild($menu->createButton([
                 'name' => 'databaseBackup',
                 'icon' => 'database',
@@ -53,6 +53,16 @@ class DemoDBReplicator implements RoutedObjectInterface
                 'text' => 'dbReplicator::dbReplicator.databaseBackup',
                 'roles' => $roles,
             ]));
+
+            if (config('dbreplicator.productionReplication') === true) {
+                $button->addChild($menu->createButton([
+                    'name' => 'databaseReplication',
+                    'icon' => 'database',
+                    'href' => route('dbreplicator.replication.show'),
+                    'text' => 'dbReplicator::dbReplicator.replicateToTest',
+                    'roles' => $roles,
+                ]));
+            }
 
             return;
         }

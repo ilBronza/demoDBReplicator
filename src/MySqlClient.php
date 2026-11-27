@@ -4,6 +4,7 @@ namespace IlBronza\DemoDBReplicator;
 
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
 use Throwable;
 
@@ -11,11 +12,23 @@ class MySqlClient
 {
     public function databaseIdentity(string $name): string
     {
-        $settings = $this->connectionConfig($name);
-        $server = DB::connection($name)->selectOne('SELECT @@hostname AS hostname, @@port AS port', [], false);
+        $this->connectionConfig($name);
+        // Use the schema name stored by MySQL, including on case-insensitive servers.
+        $server = DB::connection($name)->selectOne(
+            'SELECT @@hostname AS hostname, @@port AS port, SCHEMA_NAME AS schema_name
+             FROM information_schema.SCHEMATA
+             WHERE IF(@@lower_case_table_names = 0, BINARY SCHEMA_NAME = BINARY DATABASE(), LOWER(SCHEMA_NAME) = LOWER(DATABASE()))',
+            [],
+            false
+        );
+        if (! $server) {
+            throw new RuntimeException('Cannot identify the connected database.');
+        }
 
         return hash('sha256', json_encode([
-            (string) $server->hostname, (string) $server->port, $settings['database'],
+            (string) $server->hostname,
+            (string) $server->port,
+            $server->schema_name,
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -195,9 +208,29 @@ class MySqlClient
             throw new RuntimeException("Laravel project not found at [{$projectPath}].");
         }
 
-        $this->run($this->process([
-            PHP_BINARY, 'artisan', 'migrate', '--database=' . $connection, '--force',
-        ], null, $projectPath));
+        $php = (new PhpExecutableFinder)->find(false);
+        if (! $php) {
+            throw new RuntimeException('Cannot locate the PHP CLI for staging migrations.');
+        }
+
+        $process = $this->process([
+            $php,
+            __DIR__ . '/../resources/console/migrate.php',
+            config('dbreplicator.stagingConnection') ?? $connection,
+            $this->databaseIdentity($connection),
+        ], null, $projectPath);
+
+        // Let the target deployment load its own Laravel and database settings.
+        if (is_file($projectPath . '/.env')) {
+            $environment = [];
+            foreach (array_keys($_SERVER + $_ENV + getenv()) as $key) {
+                if (preg_match('/^(APP_|DB_)/', $key)) {
+                    $environment[$key] = false;
+                }
+            }
+            $process->setEnv($environment);
+        }
+        $this->run($process);
     }
 
     protected function process(array $command, $input = null, ?string $directory = null): Process

@@ -26,24 +26,49 @@ class DatabaseReplicatorTest extends TestCase
     public function test_staging_artisan_command_calls_the_replication_service_in_order(): void
     {
         $events = [];
-        $replicator = Mockery::mock(DatabaseReplicator::class, [new MySqlClient])->makePartial();
+        $client = Mockery::mock(MySqlClient::class)->makePartial();
+        $client->shouldReceive('databaseIdentity')->with('mysql')->andReturn('source');
+        $client->shouldReceive('databaseIdentity')->with('mysql_replications')->andReturn('destination');
+        $replicator = Mockery::mock(DatabaseReplicator::class, [
+            $client,
+        ])->makePartial();
         $replicator->shouldReceive('withDestinationLock')->once()->andReturnUsing(function ($connection, $callback) {
             $this->assertSame('mysql_replications', $connection);
 
             return $callback();
         });
 
-        foreach (['export', 'dropAllDestinationTables', 'import'] as $method) {
+        $replicator->shouldReceive('withDatabaseLock')->once()->with('mysql_replications', Mockery::type('callable'))
+            ->andReturnUsing(static fn ($connection, $callback) => $callback());
+        foreach ([
+            'export',
+            'dropAllDestinationObjects',
+            'import',
+        ] as $method) {
             $replicator->shouldReceive($method)->once()->andReturnUsing(function () use (&$events, $method) {
                 $events[] = $method;
 
-                return $method === 'dropAllDestinationTables' ? null : true;
+                return $method === 'dropAllDestinationObjects' ? null : true;
             });
         }
 
         $this->app->instance(DatabaseReplicator::class, $replicator);
         $this->artisan('dbreplicator:replicate')->assertExitCode(0);
-        $this->assertSame(['export', 'dropAllDestinationTables', 'import'], $events);
+        $this->assertSame([
+            'export',
+            'dropAllDestinationObjects',
+            'import',
+        ], $events);
+    }
+
+    public function test_two_connections_to_the_same_server_and_schema_cannot_start_replication(): void
+    {
+        $client = Mockery::mock(MySqlClient::class)->makePartial();
+        $client->shouldReceive('databaseIdentity')->twice()->andReturn('same-database');
+        $client->shouldNotReceive('dump');
+        $this->app->instance(MySqlClient::class, $client);
+        $this->expectExceptionMessage('different databases');
+        DatabaseReplicator::replicate();
     }
 
     public function test_socket_and_tcp_aliases_cannot_copy_a_database_over_itself(): void

@@ -46,7 +46,7 @@ class MenuAndEnvironmentTest extends TestCase
         }
     }
 
-    public function test_production_has_only_the_backup_link_even_without_import_profiles(): void
+    public function test_production_shows_backup_and_only_adds_replication_when_enabled(): void
     {
         $this->environment('production');
         $menu = Mockery::mock();
@@ -64,9 +64,21 @@ class MenuAndEnvironmentTest extends TestCase
             ],
         ]))->andReturn($backup);
         $settings->shouldReceive('addChild')->twice()->with($backup);
+        $replication = Mockery::mock();
+        $menu->shouldReceive('createButton')->once()->with(Mockery::subset([
+            'name' => 'databaseReplication',
+            'href' => route('dbreplicator.replication.show'),
+            'roles' => [
+                'superadmin',
+            ],
+        ]))->andReturn($replication);
+        $settings->shouldReceive('addChild')->once()->with($replication);
         $this->app->instance('menu', $menu);
 
         app(DemoDBReplicator::class)->manageMenuButtons();
+        config([
+            'dbreplicator.productionReplication' => true,
+        ]);
         $this->importProfile();
         app(DemoDBReplicator::class)->manageMenuButtons();
     }

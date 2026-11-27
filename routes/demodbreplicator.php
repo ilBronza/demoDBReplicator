@@ -3,13 +3,14 @@
 use IlBronza\DemoDBReplicator\Http\Controllers\DBReplicatorController;
 use IlBronza\DemoDBReplicator\Http\Controllers\DatabaseBackupController;
 use IlBronza\DemoDBReplicator\Http\Controllers\DatabaseImportController;
+use IlBronza\DemoDBReplicator\Http\Controllers\ProductionReplicationController;
 use IlBronza\DemoDBReplicator\Http\Controllers\DatabaseExportController;
-use IlBronza\DemoDBReplicator\Http\Middleware\EnsureDatabaseBackupAllowed;
+use IlBronza\DemoDBReplicator\Http\Middleware\EnsureProductionDatabaseActionAllowed;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware([
     'web',
-    EnsureDatabaseBackupAllowed::class,
+    EnsureProductionDatabaseActionAllowed::class,
     'auth',
 ])->prefix('dbreplicator/backup')->group(function () {
     Route::get('/', [
@@ -20,6 +21,21 @@ Route::middleware([
         DatabaseBackupController::class,
         'run',
     ])->name('dbreplicator.backup.run');
+});
+
+Route::middleware([
+    'web',
+    EnsureProductionDatabaseActionAllowed::class . ':replication',
+    'auth',
+])->prefix('dbreplicator/replication')->group(function () {
+    Route::get('/', [
+        ProductionReplicationController::class,
+        'show',
+    ])->name('dbreplicator.replication.show');
+    Route::post('/', [
+        ProductionReplicationController::class,
+        'run',
+    ])->name('dbreplicator.replication.run');
 });
 
 Route::group(['middleware' => [

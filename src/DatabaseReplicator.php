@@ -161,6 +161,11 @@ class DatabaseReplicator
         if ($source['database'] === $target['database'] && ($sameSocket || $sameHost)) {
             throw new RuntimeException('Source and destination must be different databases.');
         }
+
+        if ($this->client->databaseIdentity(config('dbreplicator.connections.source'))
+            === $this->client->databaseIdentity(config('dbreplicator.connections.destination'))) {
+            throw new RuntimeException('Source and destination must be different databases.');
+        }
     }
 
     public static function replicate(): void
@@ -170,13 +175,20 @@ class DatabaseReplicator
         $destination = config('dbreplicator.connections.destination');
 
         $replicator->withDestinationLock($destination, function () use ($replicator, $destination) {
-            $replicator->export();
-            $replicator->dropAllDestinationTables();
-            $replicator->import();
+            $replicator->withDatabaseLock($destination, function () use ($replicator, $destination) {
+                $stage = (string) config('dbreplicator.stagingPath');
+                if (config('dbreplicator.migrate') && ($stage === '' || ! is_file($stage . '/artisan'))) {
+                    throw new RuntimeException('Configure the staging project path before running migrations.');
+                }
 
-            if (config('dbreplicator.migrate')) {
-                $replicator->client->migrate($destination, config('dbreplicator.stagingPath'));
-            }
+                $replicator->export();
+                $replicator->dropAllDestinationObjects($destination);
+                $replicator->import();
+
+                if (config('dbreplicator.migrate')) {
+                    $replicator->client->migrate($destination, $stage);
+                }
+            });
         });
     }
 }

@@ -11,6 +11,7 @@ return [
     ],
 
     'replicatorController' => DBReplicatorController::class,
+    'productionReplication' => env('IB_REPLICATOR_PRODUCTION_REPLICATION', false),
     'dumpFilePath' => storage_path('app/tmp/'),
     'dumpFileName' => 'dbreplication',
 
